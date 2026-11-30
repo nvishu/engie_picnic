@@ -66,13 +66,20 @@ function parseCSV(text) {
 }
 
 function ensureStore() {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(CSV)) fs.writeFileSync(CSV, HEAD.join(',') + '\n');
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (!fs.existsSync(CSV)) fs.writeFileSync(CSV, HEAD.join(',') + '\n');
+  } catch (err) {
+    console.error("⚠️ Failed to create data directory or CSV file:", err.message);
+  }
 }
 
 function readAll() {
   ensureStore();
-  return parseCSV(fs.readFileSync(CSV, 'utf8'))
+  if (!fs.existsSync(CSV)) return [];
+  
+  const content = fs.readFileSync(CSV, 'utf8');
+  return parseCSV(content)
     .slice(1)
     .filter(r => r.length >= FIELDS.length + 1)
     .map(r => ({
@@ -108,33 +115,47 @@ function handleRegister(req, res) {
   });
 
   req.on('end', () => {
-    let d;
-    try { d = JSON.parse(body); }
-    catch { return sendJSON(res, 400, { error: 'Invalid data.' }); }
+    try {
+      let d;
+      try { d = JSON.parse(body); }
+      catch { return sendJSON(res, 400, { error: 'Invalid data format.' }); }
 
-    for (const f of FIELDS) {
-      d[f] = String(d[f] ?? '').trim().replace(/[\r\n]+/g, ' ').slice(0, 120);
+      for (const f of FIELDS) {
+        d[f] = String(d[f] ?? '').trim().replace(/[\r\n]+/g, ' ').slice(0, 120);
+      }
+
+      if (FIELDS.some(f => !d[f])) {
+        return sendJSON(res, 400, { error: 'Please fill in every field.' });
+      }
+
+      if (!/^[6-9]\d{9}$/.test(d.mobile)) {
+        return sendJSON(res, 400, { error: 'Enter a valid 10-digit mobile number.' });
+      }
+
+      ensureStore();
+
+      if (readAll().some(r => r.empId.toLowerCase() === d.empId.toLowerCase())) {
+        return sendJSON(res, 409, { error: `Employee ID ${d.empId} is already registered.` });
+      }
+
+      const stamp = new Date().toLocaleString('en-IN', { hour12: false });
+      const line = [stamp, d.empId, d.name, d.mobile, d.gender, d.route, d.pickup, d.food, d.shift, d.days]
+        .map(esc)
+        .join(',');
+
+      // Attempt to write to the CSV file safely
+      try {
+        fs.appendFileSync(CSV, line + '\n');
+        sendJSON(res, 201, { ok: true });
+      } catch (err) {
+        console.error("⚠️ File write error:", err.message);
+        sendJSON(res, 500, { error: 'Could not save to CSV. Check file permissions.' });
+      }
+
+    } catch (err) {
+      console.error("⚠️ Server Error:", err);
+      sendJSON(res, 500, { error: 'Internal Server Error. Please check your terminal.' });
     }
-
-    if (FIELDS.some(f => !d[f])) {
-      return sendJSON(res, 400, { error: 'Please fill in every field.' });
-    }
-
-    if (!/^[6-9]\d{9}$/.test(d.mobile)) {
-      return sendJSON(res, 400, { error: 'Enter a valid 10-digit mobile number.' });
-    }
-
-    if (readAll().some(r => r.empId.toLowerCase() === d.empId.toLowerCase())) {
-      return sendJSON(res, 409, { error: `Employee ID ${d.empId} is already registered.` });
-    }
-
-    const stamp = new Date().toLocaleString('en-IN', { hour12: false });
-    const line = [stamp, d.empId, d.name, d.mobile, d.gender, d.route, d.pickup, d.food, d.shift, d.days]
-      .map(esc)
-      .join(',');
-
-    fs.appendFileSync(CSV, line + '\n');
-    sendJSON(res, 201, { ok: true });
   });
 
   req.on('error', () => sendJSON(res, 400, { error: 'Upload failed.' }));
@@ -171,6 +192,9 @@ function serveStatic(req, res) {
   });
 }
 
+// Ensure data folder exists before the server even starts
+ensureStore();
+
 const server = http.createServer((req, res) => {
   const pathname = req.url.split('?')[0];
 
@@ -197,5 +221,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`\n  Engie Picnic registration  →  http://localhost:${PORT}\n`);
+  console.log(`\n  🚀 Engie Picnic registration running →  http://localhost:${PORT}\n`);
 });
