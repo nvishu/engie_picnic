@@ -308,7 +308,7 @@
       btn.classList.remove('loading');
 
       if (!res.ok) {
-        msg.textContent = j.error || 'Something went wrong. Please try again.';
+        msg.textContent = j.error || `Server error (${res.status}). Please try again.`;
         btn.disabled = false;
         return;
       }
@@ -328,10 +328,10 @@
         btn.classList.remove('done');
         btn.disabled = false;
       }, 2300);
-    } catch {
+    } catch (err) {
       btn.classList.remove('loading');
       btn.disabled = false;
-      msg.textContent = 'Server not reachable. Start it with: node server.js';
+      msg.textContent = 'Cannot reach server. Is it running? (node server.js)';
     }
   });
 
