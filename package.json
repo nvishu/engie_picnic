@@ -1,8 +1,12 @@
 {
-  "name": "engie-picnic-registration",
-  "version": "3.0.0",
+  "name": "project-picnic-registration",
+  "version": "4.0.0",
   "private": true,
-  "description": "Picnic registration portal for Vercel and PostgreSQL",
+  "description": "Project Annual Picnic registration portal",
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js && node --check public/js/app.js && node --check public/js/config.js && node --check api/register.js && node --check api/registrations.js && node --check lib/db.js && node --check lib/http.js && node --check lib/validation.js"
+  },
   "dependencies": {
     "pg": "^8.13.1"
   }
