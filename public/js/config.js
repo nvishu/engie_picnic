@@ -1,12 +1,12 @@
-/* ============================================================
-   EDIT EVENT DETAILS AND DROPDOWN OPTIONS HERE
-   ============================================================ */
+'use strict';
 
 const CONFIG = {
   event: {
     name: 'Project Annual Picnic',
+    year: '2027',
     date: 'Date to be announced',
-    venue: 'Green Meadows Lawns, Pune'
+    venue: 'Green Meadows Lawns, Pune',
+    departure: 'Departure time to be confirmed'
   },
 
   routes: ['North', 'South'],
@@ -23,9 +23,7 @@ const CONFIG = {
     South: [
       'Greenfield Society',
       'Lakeview Chowk',
-      'Central Station',
-      'South Stop 4 — update location',
-      'South Stop 5 — update location'
+      'Central Station'
     ]
   },
 
@@ -35,27 +33,15 @@ const CONFIG = {
 
   extra1: {
     label: 'Shift',
-    options: [
-      'Morning',
-      'General',
-      'Evening',
-      'Night'
-    ]
+    options: ['Morning', 'General', 'Evening', 'Night']
   },
 
   extra2: {
-    label: 'Travel Days',
-    options: [
-      'Mon – Fri',
-      'Mon – Sat'
-    ]
+    label: 'Travel days',
+    options: ['Mon – Fri', 'Mon – Sat']
   }
 };
 
-/*
- * Browser: CONFIG is available to app.js.
- * Server: the same config is used for validation.
- */
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = CONFIG;
 }
