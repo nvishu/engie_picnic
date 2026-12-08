@@ -1,45 +1,7 @@
 'use strict';
 
-const crypto = require('crypto');
 const { getPool } = require('../lib/db');
-
-function send(res, status, payload) {
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  return res.status(status).json(payload);
-}
-
-function isAuthorized(req) {
-  const configuredKey = process.env.ADMIN_API_KEY;
-
-  if (!configuredKey) {
-    return false;
-  }
-
-  const authorization = String(req.headers.authorization || '');
-  const prefix = 'Bearer ';
-
-  if (!authorization.startsWith(prefix)) {
-    return false;
-  }
-
-  const suppliedKey = authorization.slice(prefix.length);
-
-  /*
-   * Hash both inputs to fixed-length buffers before comparison.
-   */
-  const expectedHash = crypto
-    .createHash('sha256')
-    .update(configuredKey)
-    .digest();
-
-  const suppliedHash = crypto
-    .createHash('sha256')
-    .update(suppliedKey)
-    .digest();
-
-  return crypto.timingSafeEqual(expectedHash, suppliedHash);
-}
+const { send, isAuthorized } = require('../lib/http');
 
 module.exports = async function handler(req, res) {
   if (req.method !== 'GET') {
@@ -50,7 +12,7 @@ module.exports = async function handler(req, res) {
   if (!process.env.ADMIN_API_KEY) {
     console.error('ADMIN_API_KEY is not configured.');
 
-    return send(res, 500, {
+    return send(res, 503, {
       error: 'Organizer access is not configured.'
     });
   }
@@ -62,9 +24,7 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    const pool = getPool();
-
-    const result = await pool.query(`
+    const result = await getPool().query(`
       SELECT
         created_at AS time,
         emp_id AS "empId",
@@ -82,7 +42,7 @@ module.exports = async function handler(req, res) {
 
     return send(res, 200, result.rows);
   } catch (error) {
-    console.error('Registrations database error:', error);
+    console.error('Registration list failed:', error.code || error.message);
 
     return send(res, 500, {
       error: 'Could not load registrations.'
