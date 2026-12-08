@@ -1,5 +1,5 @@
 /* ============================================================
-   ENGIE Annual Picnic — Vercel version
+   Project Annual Picnic — Vercel version
    ============================================================ */
 
 (() => {
@@ -621,7 +621,7 @@
     const link = document.createElement('a');
 
     link.href = url;
-    link.download = 'engie-picnic-registrations.csv';
+    link.download = 'Project-picnic-registrations.csv';
 
     document.body.appendChild(link);
     link.click();
