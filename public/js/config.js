@@ -4,7 +4,7 @@
 
 const CONFIG = {
   event: {
-    name: 'Engie Annual Picnic',
+    name: 'Project Annual Picnic',
     date: 'Date to be announced',
     venue: 'Green Meadows Lawns, Pune'
   },
