@@ -1,6 +1,4 @@
-/* ============================================================
-   Project Annual Picnic — Vercel version
-   ============================================================ */
+/* Project Annual Picnic — browser application */
 
 (() => {
   'use strict';
@@ -8,26 +6,21 @@
   const $ = id => document.getElementById(id);
   const C = CONFIG;
 
+  const PAGE_SIZE = 20;
+  const INACTIVITY_MS = 15 * 60 * 1000;
+
   const IDS = [
-    'empId',
-    'name',
-    'mobile',
-    'gender',
-    'route',
-    'pickup',
-    'food',
-    'shift',
-    'days'
+    'empId', 'name', 'mobile', 'gender',
+    'route', 'pickup', 'food', 'shift', 'days'
   ];
 
   let registrations = [];
   let activeFilter = 'All';
-
-  /*
-   * Key stays only in memory. Refreshing the page removes it.
-   * Do not place this key in config.js or any browser file.
-   */
+  let page = 1;
   let adminKey = '';
+  let accessVersion = 0;
+  let lockTimer;
+  let adminBusy = false;
 
   const escapeHTML = value =>
     String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -38,296 +31,476 @@
       "'": '&#39;'
     }[character]));
 
-  const initials = name =>
-    String(name)
+  const initials = value =>
+    String(value ?? '')
       .trim()
       .split(/\s+/)
-      .map(word => word[0])
+      .filter(Boolean)
       .slice(0, 2)
+      .map(word => [...word][0])
       .join('')
       .toUpperCase() || '?';
 
-  const hue = value =>
-    [...String(value)].reduce(
-      (sum, character) => sum + character.charCodeAt(0) * 7,
-      0
-    ) % 360;
-
-  function toast(message, isError = false) {
-    const element = $('toast');
-
-    element.textContent = message;
-    element.className = 'toast show' + (isError ? ' err' : '');
+  function toast(message, error = false) {
+    $('toast').textContent = message;
+    $('toast').className = 'toast show' + (error ? ' error' : '');
 
     clearTimeout(toast.timer);
 
     toast.timer = setTimeout(() => {
-      element.className = 'toast';
-    }, 4000);
+      $('toast').className = 'toast';
+    }, 4500);
   }
 
-  /* ---------------- Dropdowns ---------------- */
+  async function request(url, options = {}) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 25000);
 
-  function fill(id, values, placeholder) {
-    const select = $(id);
+    try {
+      const response = await fetch(url, {
+        ...options,
+        cache: 'no-store',
+        signal: controller.signal
+      });
+
+      const payload = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        const error = new Error(
+          payload.error || `Request failed (${response.status}).`
+        );
+
+        error.status = response.status;
+        error.field = payload.field;
+        throw error;
+      }
+
+      return payload;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  /* ---------------- Event information ---------------- */
+
+  document.title = `${C.event.name} · Registration`;
+
+  $('eventName').textContent = C.event.name;
+  $('eventYear').textContent = C.event.year;
+  $('ticketDate').textContent = C.event.date || 'Date to be announced';
+  $('detailDate').textContent = C.event.date || 'Date to be announced';
+  $('detailVenue').textContent = C.event.venue || 'Venue to be announced';
+  $('detailRoutes').textContent =
+    `${C.routes.join(' & ')} routes · ${C.event.departure}`;
+
+  $('shiftHeading').textContent = C.extra1.label;
+  $('daysHeading').textContent = C.extra2.label;
+
+  /* ---------------- Build the form ---------------- */
+
+  const definitions = [
+    {
+      id: 'empId',
+      label: 'Employee ID',
+      type: 'text',
+      placeholder: 'Your company Employee ID',
+      autocomplete: 'off',
+      group: 'personalFields'
+    },
+    {
+      id: 'name',
+      label: 'Full name',
+      type: 'text',
+      placeholder: 'As per company records',
+      autocomplete: 'name',
+      group: 'personalFields'
+    },
+    {
+      id: 'mobile',
+      label: 'Mobile number',
+      type: 'tel',
+      placeholder: '10-digit Indian mobile number',
+      autocomplete: 'tel-national',
+      group: 'personalFields'
+    },
+    {
+      id: 'gender',
+      label: 'Gender',
+      options: C.gender,
+      group: 'personalFields'
+    },
+    {
+      id: 'route',
+      label: 'Bus route',
+      options: C.routes,
+      group: 'travelFields'
+    },
+    {
+      id: 'pickup',
+      label: 'Pickup location',
+      options: [],
+      group: 'travelFields'
+    },
+    {
+      id: 'food',
+      label: 'Food preference',
+      options: C.food,
+      group: 'travelFields'
+    },
+    {
+      id: 'shift',
+      label: C.extra1.label,
+      options: C.extra1.options,
+      group: 'travelFields'
+    },
+    {
+      id: 'days',
+      label: C.extra2.label,
+      options: C.extra2.options,
+      group: 'travelFields'
+    }
+  ];
+
+  function fillOptions(select, options, placeholder) {
     select.replaceChildren();
 
-    const placeholderOption = document.createElement('option');
-    placeholderOption.value = '';
-    placeholderOption.textContent = placeholder;
-    placeholderOption.disabled = true;
-    placeholderOption.selected = true;
-    select.appendChild(placeholderOption);
+    const first = document.createElement('option');
+    first.value = '';
+    first.textContent = placeholder;
+    first.disabled = true;
+    first.selected = true;
+    select.append(first);
 
-    values.forEach(value => {
+    for (const value of options) {
       const option = document.createElement('option');
       option.value = value;
       option.textContent = value;
-      select.appendChild(option);
-    });
+      select.append(option);
+    }
   }
 
-  fill('gender', C.gender, 'Select gender');
-  fill('route', C.routes, 'Select route');
-  fill('food', C.food, 'Select food');
+  for (const definition of definitions) {
+    const field = document.createElement('div');
+    field.className = 'field';
 
-  fill(
-    'shift',
-    C.extra1.options,
-    'Select ' + C.extra1.label.toLowerCase()
-  );
+    const label = document.createElement('label');
+    label.htmlFor = definition.id;
+    label.textContent = definition.label;
 
-  fill(
-    'days',
-    C.extra2.options,
-    'Select ' + C.extra2.label.toLowerCase()
-  );
+    const control = document.createElement(
+      definition.options ? 'select' : 'input'
+    );
+
+    control.id = definition.id;
+    control.name = definition.id;
+    control.required = true;
+    control.setAttribute('aria-describedby', `${definition.id}Error`);
+
+    if (definition.options) {
+      fillOptions(
+        control,
+        definition.options,
+        `Select ${definition.label.toLowerCase()}`
+      );
+    } else {
+      control.type = definition.type;
+      control.placeholder = definition.placeholder;
+      control.autocomplete = definition.autocomplete;
+      control.maxLength = definition.id === 'mobile' ? 10 : 120;
+
+      if (definition.id === 'mobile') {
+        control.inputMode = 'numeric';
+      }
+    }
+
+    const error = document.createElement('p');
+    error.id = `${definition.id}Error`;
+    error.className = 'field-error';
+
+    field.append(label, control, error);
+    $(definition.group).append(field);
+  }
 
   function updateProgress() {
     const completed = IDS.filter(id => $(id).value.trim()).length;
 
-    $('progLabel').textContent =
-      `${completed} of ${IDS.length} complete`;
+    $('progLabel').textContent = `${completed} of ${IDS.length} complete`;
+    $('progPercent').textContent =
+      `${Math.round(completed / IDS.length * 100)}%`;
+    $('progBar').value = completed;
+  }
 
-    $('progBar').style.width =
-      `${(completed / IDS.length) * 100}%`;
+  function clearError(id) {
+    $(id).removeAttribute('aria-invalid');
+    $(`${id}Error`).textContent = '';
+  }
+
+  function setError(id, message) {
+    if (!IDS.includes(id)) return;
+
+    $(id).setAttribute('aria-invalid', 'true');
+    $(`${id}Error`).textContent = message;
   }
 
   function updatePickupOptions() {
     const route = $('route').value;
     const options = C.pickupsByRoute[route] || [];
-    const pickup = $('pickup');
 
-    fill(
-      'pickup',
+    fillOptions(
+      $('pickup'),
       options,
-      route ? 'Select pickup point' : 'Select a route first'
+      route ? 'Select pickup location' : 'Select a route first'
     );
 
-    pickup.disabled = options.length === 0;
-    pickup.removeAttribute('aria-invalid');
-    pickup.closest('.input').classList.remove('bad');
-
+    $('pickup').disabled = options.length === 0;
+    clearError('pickup');
     updateProgress();
   }
 
-  $('route').addEventListener('change', updatePickupOptions);
-
-  IDS.forEach(id => {
-    const element = $(id);
-
-    const clearError = () => {
-      element.closest('.input').classList.remove('bad');
-      element.removeAttribute('aria-invalid');
+  for (const id of IDS) {
+    const handler = () => {
+      clearError(id);
+      $('msg').textContent = '';
       updateProgress();
     };
 
-    element.addEventListener('input', clearError);
-    element.addEventListener('change', clearError);
-  });
+    $(id).addEventListener('input', handler);
+    $(id).addEventListener('change', handler);
+  }
 
   $('mobile').addEventListener('input', event => {
     event.target.value = event.target.value.replace(/\D/g, '');
+    updateProgress();
   });
+
+  $('route').addEventListener('change', updatePickupOptions);
 
   updatePickupOptions();
 
-  $('l1').textContent = C.extra1.label;
-  $('h1').textContent = C.extra1.label;
-  $('l2').textContent = C.extra2.label;
-  $('h2').textContent = C.extra2.label;
+  /* ---------------- Success celebration ---------------- */
 
-  document.title = C.event.name + ' · Registration';
+  function celebrate() {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
 
-  /* ---------------- Hero information ---------------- */
+    $('celebration').replaceChildren();
 
-  const metaBits = [];
+    const fragment = document.createDocumentFragment();
 
-  if (C.event.date) {
-    metaBits.push(`
-      <span>
-        <svg class="ico" viewBox="0 0 24 24">
-          <use href="#i-calendar"></use>
-        </svg>
-        ${escapeHTML(C.event.date)}
-      </span>
-    `);
+    for (let i = 0; i < 18; i++) {
+      const piece = document.createElement('span');
+      piece.className = `confetti path-${i % 3}`;
+      fragment.append(piece);
+    }
+
+    $('celebration').append(fragment);
+
+    setTimeout(() => {
+      $('celebration').replaceChildren();
+    }, 2200);
   }
 
-  if (C.event.venue) {
-    metaBits.push(`
-      <span>
-        <svg class="ico" viewBox="0 0 24 24">
-          <use href="#i-pin"></use>
-        </svg>
-        ${escapeHTML(C.event.venue)}
-      </span>
-    `);
+  function showConfirmation(values) {
+    $('form').hidden = true;
+    $('successPanel').hidden = false;
+
+    $('successText').textContent =
+      `${values.name}, your registration for ${C.event.name} is saved.`;
+
+    const details = [
+      ['Employee ID', values.empId],
+      ['Route', values.route],
+      ['Pickup', values.pickup],
+      ['Meal', values.food],
+      [C.extra1.label, values.shift],
+      [C.extra2.label, values.days]
+    ];
+
+    $('successDetails').replaceChildren();
+
+    for (const [label, value] of details) {
+      const row = document.createElement('div');
+      const term = document.createElement('dt');
+      const description = document.createElement('dd');
+
+      term.textContent = label;
+      description.textContent = value;
+      row.append(term, description);
+      $('successDetails').append(row);
+    }
+
+    $('successPanel').focus();
+    celebrate();
   }
 
-  metaBits.push(`
-    <span>
-      <svg class="ico" viewBox="0 0 24 24">
-        <use href="#i-bus"></use>
-      </svg>
-      ${escapeHTML(C.routes.join(' · '))} routes
-    </span>
-  `);
+  $('anotherRegistration').addEventListener('click', () => {
+    $('successPanel').hidden = true;
+    $('form').hidden = false;
+    $('empId').focus();
+  });
 
-  $('meta').innerHTML = metaBits.join('');
-  $('passDate').textContent = C.event.date || 'TBA';
-  $('passRoutes').textContent = C.routes.join(' · ');
-  $('passSeat').textContent = 'Not assigned';
-  $('passCount').textContent = 'Registration portal';
+  /* ---------------- Submit registration ---------------- */
 
-  /*
-   * Do not display fake counts before an organizer loads data.
-   */
-  $('stats').hidden = true;
+  $('form').addEventListener('submit', async event => {
+    event.preventDefault();
 
-  /* ---------------- Organizer access ---------------- */
+    const button = $('submit');
+    if (button.disabled) return;
 
-  const listSection = $('list');
-  const toolbar = listSection.querySelector('.tools');
-  const tableWrapper = listSection.querySelector('.wrap');
-  const countPill = $('count');
-  const title = listSection.querySelector('h2');
+    $('msg').textContent = '';
 
-  title.textContent = 'Organizer registrations';
+    const values = {};
+    let firstError = '';
 
-  toolbar.hidden = true;
-  tableWrapper.hidden = true;
-  countPill.hidden = true;
+    const flag = (id, message) => {
+      setError(id, message);
+      if (!firstError) firstError = id;
+    };
 
-  /*
-   * Some existing CSS uses display:flex on these elements.
-   * Explicitly set display so hiding works regardless of CSS.
-   */
-  toolbar.style.display = 'none';
-  tableWrapper.style.display = 'none';
+    for (const id of IDS) {
+      clearError(id);
+      values[id] = $(id).value.trim();
 
-  const accessPanel = document.createElement('div');
-  accessPanel.className = 'organizer-access';
+      if (!values[id]) {
+        flag(id, 'Please complete this field.');
+      } else if (/[\u0000-\u001f\u007f]/.test(values[id])) {
+        flag(id, 'Control characters are not allowed.');
+      } else if (/^[=+\-@]/.test(values[id])) {
+        flag(id, 'This field starts with an unsupported character.');
+      }
+    }
 
-  accessPanel.innerHTML = `
-    <p style="color:#b9c9de; margin:0 0 14px;">
-      Registration details are available to authorized organizers.
-    </p>
+    if (values.mobile && !/^[6-9]\d{9}$/.test(values.mobile)) {
+      flag('mobile', 'Enter a valid 10-digit Indian mobile number.');
+    }
 
-    <div style="display:flex; flex-wrap:wrap; gap:10px;">
-      <label for="adminKeyInput" style="position:absolute; left:-9999px;">
-        Organizer key
-      </label>
+    if (values.route && values.pickup) {
+      const allowed = C.pickupsByRoute[values.route] || [];
 
-      <input
-        id="adminKeyInput"
-        type="password"
-        autocomplete="off"
-        placeholder="Organizer key"
-        style="
-          flex:1 1 220px;
-          min-width:0;
-          padding:12px 14px;
-          border-radius:12px;
-          border:1px solid rgba(255,255,255,.2);
-          background:#0c1524;
-          color:#fff;
-          font:inherit;
-        "
-      >
+      if (!allowed.includes(values.pickup)) {
+        flag('pickup', 'Select a pickup point for your route.');
+      }
+    }
 
-      <button
-        id="adminUnlock"
-        type="button"
-        class="btn btn-ghost btn-sm"
-      >
-        View registrations
-      </button>
+    if (firstError) {
+      $('msg').textContent = 'Please check the highlighted fields.';
 
-      <button
-        id="adminLock"
-        type="button"
-        class="btn btn-ghost btn-sm"
-        hidden
-      >
-        Lock
-      </button>
-    </div>
+      const focusable = IDS.find(id =>
+        $(id).getAttribute('aria-invalid') === 'true' && !$(id).disabled
+      );
 
-    <p
-      id="adminMessage"
-      role="status"
-      style="margin:12px 0 0; color:#ff9bad;"
-    ></p>
-  `;
+      if (focusable) $(focusable).focus();
+      return;
+    }
 
-  listSection.insertBefore(accessPanel, tableWrapper);
+    button.disabled = true;
+    button.classList.add('is-loading');
+    button.setAttribute('aria-busy', 'true');
+    button.querySelector('.button-label').textContent = 'Saving registration…';
 
-  const keyInput = $('adminKeyInput');
-  const unlockButton = $('adminUnlock');
-  const lockButton = $('adminLock');
-  const adminMessage = $('adminMessage');
+    try {
+      await request('/api/register', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        },
+        body: JSON.stringify(values)
+      });
 
-  function lockOrganizerView() {
+      $('form').reset();
+      IDS.forEach(clearError);
+      updatePickupOptions();
+
+      showConfirmation(values);
+      toast('Your registration is confirmed.');
+
+      if (adminKey) {
+        refreshRegistrations().catch(error => {
+          if (error.status === 401) {
+            lockOrganizer(false);
+          }
+
+          toast('Registration saved. Refresh the organizer dashboard later.', true);
+        });
+      }
+    } catch (error) {
+      const networkError =
+        error.name === 'AbortError' || error instanceof TypeError;
+
+      $('msg').textContent = networkError
+        ? 'Could not confirm the result. The server may have saved it. Retry with the same Employee ID or contact the organizer.'
+        : error.message;
+
+      if (IDS.includes(error.field)) {
+        setError(error.field, error.message);
+        $(error.field).focus();
+      }
+    } finally {
+      button.disabled = false;
+      button.classList.remove('is-loading');
+      button.removeAttribute('aria-busy');
+      button.querySelector('.button-label').textContent =
+        'Confirm my registration';
+    }
+  });
+
+  /* ---------------- Organizer session ---------------- */
+
+  function renewOrganizerTimer() {
+    clearTimeout(lockTimer);
+
+    if (adminKey) {
+      lockTimer = setTimeout(() => {
+        lockOrganizer(false);
+        toast('Organizer access locked after inactivity.');
+      }, INACTIVITY_MS);
+    }
+  }
+
+  function lockOrganizer(showToast = true) {
+    accessVersion++;
     adminKey = '';
     registrations = [];
+    page = 1;
+    activeFilter = 'All';
 
-    keyInput.value = '';
-    keyInput.disabled = false;
-    unlockButton.hidden = false;
-    lockButton.hidden = true;
+    clearTimeout(lockTimer);
 
-    toolbar.hidden = true;
-    tableWrapper.hidden = true;
-    countPill.hidden = true;
-    $('stats').hidden = true;
-
-    toolbar.style.display = 'none';
-    tableWrapper.style.display = 'none';
-
+    $('adminDashboard').hidden = true;
+    $('adminForm').hidden = false;
+    $('adminKeyInput').value = '';
+    $('adminMessage').textContent = '';
+    $('search').value = '';
     $('rows').replaceChildren();
+    $('stats').replaceChildren();
     $('count').textContent = '0';
-    $('passCount').textContent = 'Registration portal';
 
-    adminMessage.textContent = '';
+    updateChips();
+
+    if (showToast) {
+      toast('Organizer dashboard locked.');
+      $('adminKeyInput').focus();
+    }
   }
 
-  async function loadRegistrations() {
-    const response = await fetch('/api/registrations', {
-      method: 'GET',
+  async function refreshRegistrations() {
+    if (!adminKey) return;
+
+    const currentVersion = accessVersion;
+    const currentKey = adminKey;
+
+    const result = await request('/api/registrations', {
       headers: {
         Accept: 'application/json',
-        Authorization: `Bearer ${adminKey}`
-      },
-      cache: 'no-store'
+        Authorization: `Bearer ${currentKey}`
+      }
     });
 
-    const result = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(
-        result.error || 'Could not load registrations.'
-      );
+    // Ignore a response arriving after the dashboard was locked.
+    if (currentVersion !== accessVersion || currentKey !== adminKey) {
+      return;
     }
 
     if (!Array.isArray(result)) {
@@ -335,117 +508,175 @@
     }
 
     registrations = result;
-    render();
     renderStats();
-
-    $('passCount').textContent =
-      `${registrations.length} employee` +
-      `${registrations.length === 1 ? '' : 's'} registered`;
+    render();
+    renewOrganizerTimer();
   }
 
-  unlockButton.addEventListener('click', async () => {
-    const enteredKey = keyInput.value.trim();
+  $('adminForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (adminBusy) return;
 
-    if (!enteredKey) {
-      adminMessage.textContent = 'Enter the organizer key.';
-      keyInput.focus();
+    const key = $('adminKeyInput').value;
+
+    if (!key.trim()) {
+      $('adminMessage').textContent = 'Enter your organizer key.';
+      $('adminKeyInput').focus();
       return;
     }
 
-    adminKey = enteredKey;
-    unlockButton.disabled = true;
-    adminMessage.textContent = 'Loading registrations…';
+    adminBusy = true;
+    $('adminUnlock').disabled = true;
+    $('adminMessage').textContent = 'Loading the dashboard…';
+
+    adminKey = key;
+    const version = ++accessVersion;
 
     try {
-      await loadRegistrations();
+      await refreshRegistrations();
 
-      toolbar.hidden = false;
-      tableWrapper.hidden = false;
-      countPill.hidden = false;
-      $('stats').hidden = false;
+      if (version !== accessVersion || !adminKey) return;
 
-      toolbar.style.display = '';
-      tableWrapper.style.display = '';
+      $('adminKeyInput').value = '';
+      $('adminForm').hidden = true;
+      $('adminDashboard').hidden = false;
+      $('adminMessage').textContent = '';
 
-      keyInput.value = '';
-      keyInput.disabled = true;
-      unlockButton.hidden = true;
-      lockButton.hidden = false;
-
-      adminMessage.style.color = '#8bf0c6';
-      adminMessage.textContent = 'Organizer access enabled.';
+      toast('Organizer dashboard unlocked.');
     } catch (error) {
-      adminKey = '';
-      adminMessage.style.color = '#ff9bad';
-      adminMessage.textContent = error.message;
+      if (version === accessVersion) {
+        adminKey = '';
+        clearTimeout(lockTimer);
+        $('adminMessage').textContent =
+          error.name === 'AbortError'
+            ? 'The request timed out. Please try again.'
+            : error.message;
+      }
     } finally {
-      unlockButton.disabled = false;
+      adminBusy = false;
+      $('adminUnlock').disabled = false;
     }
   });
 
-  keyInput.addEventListener('keydown', event => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      unlockButton.click();
+  $('adminLock').addEventListener('click', () => lockOrganizer());
+
+  $('adminRefresh').addEventListener('click', async () => {
+    const button = $('adminRefresh');
+    button.disabled = true;
+
+    try {
+      await refreshRegistrations();
+
+      if (adminKey) toast('Registration list refreshed.');
+    } catch (error) {
+      if (error.status === 401) lockOrganizer(false);
+      toast(error.message || 'Could not refresh registrations.', true);
+    } finally {
+      button.disabled = false;
     }
   });
 
-  lockButton.addEventListener('click', lockOrganizerView);
+  for (const eventName of ['pointerdown', 'keydown']) {
+    $('adminDashboard').addEventListener(eventName, renewOrganizerTimer);
+  }
+
+  window.addEventListener('pagehide', () => {
+    lockOrganizer(false);
+  });
 
   /* ---------------- Statistics ---------------- */
 
-  const STAT_COLORS = [
-    '#22d3ee',
-    '#4f8cff',
-    '#ffc247',
-    '#34d399',
-    '#ff6b81',
-    '#8b7cff'
-  ];
-
   function renderStats() {
     const items = [
-      {
-        label: 'Total registered',
-        value: registrations.length
-      },
-      ...C.routes.map(route => ({
-        label: `${route} route`,
-        value: registrations.filter(row => row.route === route).length
-      })),
-      ...C.food.map(food => ({
-        label: `${food} meals`,
-        value: registrations.filter(row => row.food === food).length
-      }))
+      ['Total registered', registrations.length],
+      ...C.routes.map(route => [
+        `${route} route`,
+        registrations.filter(row => row.route === route).length
+      ]),
+      ...C.food.map(food => [
+        `${food} meals`,
+        registrations.filter(row => row.food === food).length
+      ])
     ];
 
-    $('stats').innerHTML = items.map((item, index) => `
-      <div
-        class="stat"
-        style="--c:${STAT_COLORS[index % STAT_COLORS.length]}"
-      >
-        <b>${item.value}</b>
-        <span>${escapeHTML(item.label)}</span>
-      </div>
-    `).join('');
+    $('stats').replaceChildren();
+
+    for (const [label, count] of items) {
+      const card = document.createElement('div');
+      card.className = 'stat';
+
+      const number = document.createElement('strong');
+      number.textContent = count;
+
+      const text = document.createElement('span');
+      text.textContent = label;
+
+      card.append(number, text);
+      $('stats').append(card);
+    }
   }
 
-  /* ---------------- Table ---------------- */
+  /* ---------------- Filters and pagination ---------------- */
+
+  function updateChips() {
+    $('chips').replaceChildren();
+
+    for (const route of ['All', ...C.routes]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'chip';
+      button.textContent = route;
+      button.dataset.route = route;
+      button.setAttribute('aria-pressed', String(route === activeFilter));
+      $('chips').append(button);
+    }
+  }
+
+  updateChips();
+
+  $('chips').addEventListener('click', event => {
+    const button = event.target.closest('.chip');
+    if (!button) return;
+
+    activeFilter = button.dataset.route;
+    page = 1;
+    updateChips();
+    render();
+  });
+
+  $('search').addEventListener('input', () => {
+    page = 1;
+    render();
+  });
+
+  $('prevPage').addEventListener('click', () => {
+    page = Math.max(1, page - 1);
+    render();
+  });
+
+  $('nextPage').addEventListener('click', () => {
+    page++;
+    render();
+  });
 
   function formatTime(value) {
     const date = new Date(value);
 
-    if (Number.isNaN(date.getTime())) {
-      return String(value ?? '');
-    }
+    if (Number.isNaN(date.getTime())) return String(value ?? '');
 
-    return date.toLocaleString();
+    return date.toLocaleString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
   }
 
   function render() {
     const query = $('search').value.trim().toLowerCase();
 
-    const list = registrations.filter(row => {
+    const filtered = registrations.filter(row => {
       const routeMatches =
         activeFilter === 'All' || row.route === activeFilter;
 
@@ -457,337 +688,126 @@
       return routeMatches && searchMatches;
     });
 
+    const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+    page = Math.min(Math.max(page, 1), pages);
+
+    const start = (page - 1) * PAGE_SIZE;
+    const visible = filtered.slice(start, start + PAGE_SIZE);
+
     $('count').textContent = registrations.length;
-    $('empty').style.display = list.length ? 'none' : 'flex';
+    $('prevPage').disabled = page === 1;
+    $('nextPage').disabled = page === pages;
 
-    const emptyTitle = $('empty').querySelector('b');
-    const emptyDescription = $('empty').querySelector('span');
+    $('resultSummary').textContent = filtered.length
+      ? `${start + 1}–${Math.min(start + PAGE_SIZE, filtered.length)} of ${filtered.length} · Page ${page} of ${pages}`
+      : '0 matching registrations';
 
-    if (registrations.length === 0) {
-      emptyTitle.textContent = 'No registrations yet';
-      emptyDescription.textContent =
-        'Registrations will appear here after submission.';
-    } else {
-      emptyTitle.textContent = 'No matching registrations';
-      emptyDescription.textContent =
-        'Try another search term or route filter.';
-    }
+    $('empty').hidden = filtered.length > 0;
 
-    $('rows').innerHTML = list.map((row, index) => {
-      const routeIndex =
-        Math.max(0, C.routes.indexOf(row.route)) % 3;
+    $('empty').querySelector('h3').textContent =
+      registrations.length ? 'No matching registrations' : 'No registrations yet';
 
-      const foodIndex =
-        Math.max(0, C.food.indexOf(row.food)) % 2;
+    $('empty').querySelector('p').textContent =
+      registrations.length
+        ? 'Try another search or route filter.'
+        : 'New registrations appear here when you refresh.';
 
-      return `
-        <tr>
-          <td class="num">${index + 1}</td>
+    const cell = (label, content, className = '') =>
+      `<td data-label="${escapeHTML(label)}"${className ? ` class="${className}"` : ''}>${content}</td>`;
 
-          <td>
-            <div class="emp">
-              <i style="background:hsl(${hue(row.name)} 62% 44%)">
-                ${escapeHTML(initials(row.name))}
-              </i>
-
-              <div>
-                <b>${escapeHTML(row.name)}</b>
-                <small>ID ${escapeHTML(row.empId)}</small>
-              </div>
+    $('rows').innerHTML = visible.map(row => `
+      <tr>
+        ${cell('Employee', `
+          <div class="employee">
+            <span class="avatar" aria-hidden="true">${escapeHTML(initials(row.name))}</span>
+            <div>
+              <strong>${escapeHTML(row.name)}</strong>
+              <small>ID ${escapeHTML(row.empId)}</small>
             </div>
-          </td>
-
-          <td>${escapeHTML(row.mobile)}</td>
-          <td>${escapeHTML(row.gender)}</td>
-
-          <td>
-            <span class="tag r${routeIndex}">
-              ${escapeHTML(row.route)}
-            </span>
-          </td>
-
-          <td>${escapeHTML(row.pickup)}</td>
-
-          <td>
-            <span class="tag f${foodIndex}">
-              ${escapeHTML(row.food)}
-            </span>
-          </td>
-
-          <td>${escapeHTML(row.shift)}</td>
-          <td>${escapeHTML(row.days)}</td>
-          <td class="num">${escapeHTML(formatTime(row.time))}</td>
-        </tr>
-      `;
-    }).join('');
+          </div>
+        `)}
+        ${cell('Mobile', escapeHTML(row.mobile))}
+        ${cell('Gender', escapeHTML(row.gender))}
+        ${cell('Route', `<span class="tag">${escapeHTML(row.route)}</span>`)}
+        ${cell('Pickup', escapeHTML(row.pickup))}
+        ${cell('Food', `<span class="tag meal">${escapeHTML(row.food)}</span>`)}
+        ${cell(C.extra1.label, escapeHTML(row.shift))}
+        ${cell(C.extra2.label, escapeHTML(row.days))}
+        ${cell('Registered', escapeHTML(formatTime(row.time)), 'registered-time')}
+      </tr>
+    `).join('');
   }
-
-  /* ---------------- Route filters ---------------- */
-
-  $('chips').replaceChildren();
-
-  ['All', ...C.routes].forEach(name => {
-    const chip = document.createElement('button');
-
-    chip.type = 'button';
-    chip.className = 'chip' + (name === 'All' ? ' on' : '');
-    chip.textContent = name;
-    chip.setAttribute('aria-pressed', String(name === 'All'));
-
-    $('chips').appendChild(chip);
-  });
-
-  $('chips').addEventListener('click', event => {
-    const chip = event.target.closest('.chip');
-    if (!chip) return;
-
-    activeFilter = chip.textContent;
-
-    [...$('chips').children].forEach(button => {
-      const selected = button === chip;
-      button.classList.toggle('on', selected);
-      button.setAttribute('aria-pressed', String(selected));
-    });
-
-    render();
-  });
-
-  $('search').addEventListener('input', render);
 
   /* ---------------- CSV export ---------------- */
 
   function csvCell(value) {
     let text = String(value ?? '');
 
-    /*
-     * Spreadsheet formula protection.
-     */
     if (/^[\s]*[=+\-@]/.test(text)) {
       text = "'" + text;
     }
 
-    return '"' + text.replace(/"/g, '""') + '"';
+    return `"${text.replace(/"/g, '""')}"`;
   }
 
   $('export').addEventListener('click', () => {
-    if (!adminKey) {
-      toast('Organizer access is required.', true);
-      return;
-    }
+    if (!adminKey) return;
 
-    const header = [
-      'Registered at',
-      'Employee ID',
-      'Name',
-      'Mobile',
-      'Gender',
-      'Route',
-      'Pickup',
-      'Food',
-      C.extra1.label,
-      C.extra2.label
-    ];
-
-    /*
-     * Exports all loaded registrations, not only the current
-     * search or route filter.
-     */
     const rows = [
-      header,
+      [
+        'Registered at', 'Employee ID', 'Name', 'Mobile',
+        'Gender', 'Route', 'Pickup', 'Food',
+        C.extra1.label, C.extra2.label
+      ],
       ...registrations.map(row => [
-        row.time,
-        row.empId,
-        row.name,
-        row.mobile,
-        row.gender,
-        row.route,
-        row.pickup,
-        row.food,
-        row.shift,
-        row.days
+        row.time, row.empId, row.name, row.mobile,
+        row.gender, row.route, row.pickup, row.food,
+        row.shift, row.days
       ])
     ];
 
-    const csv = rows
-      .map(row => row.map(csvCell).join(','))
-      .join('\r\n');
+    const csv = rows.map(row => row.map(csvCell).join(',')).join('\r\n');
 
-    const blob = new Blob(
-      ['\uFEFF', csv],
-      { type: 'text/csv;charset=utf-8' }
-    );
+    const blob = new Blob(['\uFEFF', csv], {
+      type: 'text/csv;charset=utf-8'
+    });
 
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
 
     link.href = url;
-    link.download = 'Project-picnic-registrations.csv';
+    link.download =
+      `project-picnic-registrations-${new Date().toISOString().slice(0, 10)}.csv`;
 
-    document.body.appendChild(link);
+    document.body.append(link);
     link.click();
     link.remove();
 
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-
-    toast('CSV downloaded.');
+    toast('All loaded registrations exported.');
   });
 
-  /* ---------------- Reveal cards ---------------- */
+  /* ---------------- Scroll reveals ---------------- */
 
-  const revealElements = document.querySelectorAll('.reveal');
+  const elements = document.querySelectorAll('.reveal');
+  const reducedMotion = window.matchMedia(
+    '(prefers-reduced-motion: reduce)'
+  ).matches;
 
-  if ('IntersectionObserver' in window) {
+  if ('IntersectionObserver' in window && !reducedMotion) {
     const observer = new IntersectionObserver(entries => {
-      entries.forEach(entry => {
+      for (const entry of entries) {
         if (entry.isIntersecting) {
+          entry.target.classList.remove('pending');
           entry.target.classList.add('in');
           observer.unobserve(entry.target);
         }
-      });
-    }, { threshold: 0.08 });
+      }
+    }, { threshold: 0.06 });
 
-    revealElements.forEach(element => observer.observe(element));
-  } else {
-    revealElements.forEach(element => element.classList.add('in'));
+    for (const element of elements) {
+      element.classList.add('pending');
+      observer.observe(element);
+    }
   }
-
-  /* ---------------- Form submission ---------------- */
-
-  const form = $('form');
-  const submitButton = $('submit');
-  const message = $('msg');
-
-  function markBad(id) {
-    const element = $(id);
-
-    element.closest('.input').classList.add('bad');
-    element.setAttribute('aria-invalid', 'true');
-  }
-
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-
-    if (submitButton.disabled) return;
-
-    message.textContent = '';
-
-    const values = {};
-    const missing = [];
-
-    IDS.forEach(id => {
-      values[id] = $(id).value.trim();
-
-      if (!values[id]) {
-        missing.push(id);
-      }
-    });
-
-    if (missing.length) {
-      missing.forEach(markBad);
-      message.textContent = 'Please fill in every field.';
-
-      /*
-       * Pickup can be disabled until a route is selected.
-       */
-      const firstFocusable = missing.find(id => !$(id).disabled);
-
-      if (firstFocusable) {
-        $(firstFocusable).focus();
-      }
-
-      return;
-    }
-
-    if (!/^[6-9]\d{9}$/.test(values.mobile)) {
-      markBad('mobile');
-      message.textContent = 'Enter a valid 10-digit mobile number.';
-      $('mobile').focus();
-      return;
-    }
-
-    const allowedPickups = C.pickupsByRoute[values.route] || [];
-
-    if (!allowedPickups.includes(values.pickup)) {
-      markBad('pickup');
-      message.textContent =
-        'Choose a pickup location for the selected route.';
-      $('pickup').focus();
-      return;
-    }
-
-    submitButton.disabled = true;
-    submitButton.classList.add('loading');
-
-    try {
-      const response = await fetch('/api/register', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json'
-        },
-        body: JSON.stringify(values)
-      });
-
-      const result = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        message.textContent =
-          result.error || `Server error (${response.status}).`;
-
-        if (response.status === 409) {
-          markBad('empId');
-          $('empId').focus();
-        }
-
-        return;
-      }
-
-      submitButton.classList.remove('loading');
-      submitButton.classList.add('done');
-
-      toast('Registration saved successfully.');
-
-      form.reset();
-
-      IDS.forEach(id => {
-        $(id).closest('.input').classList.remove('bad');
-        $(id).removeAttribute('aria-invalid');
-      });
-
-      updatePickupOptions();
-
-      /*
-       * Refresh organizer view only if it is currently unlocked.
-       */
-      if (adminKey) {
-        try {
-          await loadRegistrations();
-        } catch {
-          toast(
-            'Registration saved, but the organizer list could not refresh.',
-            true
-          );
-        }
-      }
-    } catch {
-      /*
-       * A network error may occur after the server saved data.
-       * Retrying with the same employee ID is safe because the
-       * database enforces uniqueness.
-       */
-      message.textContent =
-        'Could not confirm the result. Please retry or contact the organizer.';
-    } finally {
-      submitButton.classList.remove('loading');
-
-      if (submitButton.classList.contains('done')) {
-        setTimeout(() => {
-          submitButton.classList.remove('done');
-          submitButton.disabled = false;
-        }, 1500);
-      } else {
-        submitButton.disabled = false;
-      }
-    }
-  });
 })();
